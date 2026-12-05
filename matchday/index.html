@@ -208,7 +208,7 @@
     <button class="chip" id="btn-sound" aria-pressed="true">Crowd <kbd>s</kbd></button>
     <button class="chip" id="btn-theme">Daylight <kbd>t</kbd></button>
     <button class="chip" id="btn-voice" aria-pressed="false">Read it aloud <kbd>m</kbd></button>
-    <a class="chip" href="/" id="btn-kits">Kit room</a>
+    <a class="chip" href="/kitroom/" id="btn-kits">Kit room</a>
     <button class="chip" id="btn-aerial">Leave the ground <kbd>esc</kbd></button>
     <button class="chip" id="btn-menu" data-toolbar>Menu <kbd>ctrl space</kbd></button>
   </div>
@@ -229,7 +229,7 @@
 <div class="intro-ui">
   <p>Eight players, eight kits, one move from the keeper's hands to the back of the net. Each touch is a stop in my career.</p>
   <button class="enter" id="enter" disabled>Opening the gates</button>
-  <a class="side-door" href="/">or go round to the kit room →</a>
+  <a class="side-door" href="/kitroom/">or go round to the kit room →</a>
 </div>
 
 <dialog id="keys" aria-labelledby="keys-title">
@@ -302,7 +302,7 @@ function renderCard(i) {
     ${p.pts ? `<ul>${p.pts.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
     ${p.honours ? `<ul>${p.honours.map(([t, d]) => `<li><b>${esc(t)}.</b> ${esc(d)}</li>`).join('')}</ul>` : ''}
     ${p.tags ? `<p class="tags">${esc(p.tags)}</p>` : ''}
-    <div class="links">${[...p.links, p.id ? ['Shirt in the kit room', '/#' + p.id] : ['Down the tunnel to the kit room', '/#vouch']].map(([l, h]) => `<a href="${esc(h)}" ${h.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(l)}</a>`).join('')}</div>
+    <div class="links">${[...p.links, p.id ? ['Shirt in the kit room', '/kitroom/#' + p.id] : ['Down the tunnel to the kit room', '/kitroom/#vouch']].map(([l, h]) => `<a href="${esc(h)}" ${h.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${esc(l)}</a>`).join('')}</div>
     <footer class="card-nav">
       <ol class="pips" aria-label="Shirt numbers">${squad.map((q, k) => `<li class="${k < i ? 'done' : k === i ? 'here' : ''}"><button data-jump="${k}" aria-label="${q.n}, ${esc(q.title)}">${q.n}</button></li>`).join('')}</ol>
       <button class="back" data-go="-1" ${i ? '' : 'disabled'}>‹ <kbd>h</kbd></button>
@@ -397,7 +397,7 @@ const toolbar = createToolbar({
     add('View', day ? 'Floodlights' : 'Daylight', 't', toggleTheme, 'theme light dark night day');
     add('View', hush ? 'Turn the crowd on' : 'Turn the crowd off', 's', toggleSound, 'sound audio noise mute volume');
     if (!aerial && 'speechSynthesis' in window) add('View', voice ? 'Stop reading aloud' : 'Read it aloud', 'm', toggleVoice, 'voice commentary');
-    add('View', 'Kit room', '', () => go('/')); if (!aerial) add('View', 'Leave the ground', 'esc', leave, 'aerial');
+    add('View', 'Kit room', '', () => go('/kitroom/')); if (!aerial) add('View', 'Leave the ground', 'esc', leave, 'aerial');
     add('View', 'Keys', '?', () => keys.showModal(), 'help shortcuts');
     LINKS.forEach(([label, url]) => add('Links', label, '', () => go(url)));
     return out;
