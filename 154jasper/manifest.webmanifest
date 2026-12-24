@@ -1,0 +1,16 @@
+{
+  "name": "Front door",
+  "short_name": "Front door",
+  "id": "/154jasper/",
+  "start_url": "/154jasper/#resident",
+  "scope": "/154jasper/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0D0F12",
+  "theme_color": "#0D0F12",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

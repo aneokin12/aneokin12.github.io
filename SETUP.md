@@ -88,6 +88,9 @@ within a few minutes.
 Open the owner link on your phone and set up Face ID. Then try **Unlock with Face ID**, make a guest
 pass, and use it from another phone. Invite roommates from the bottom of the guest passes screen.
 
+For one-tap access, open the page in Safari and choose **Share > Add to Home Screen** (Chrome: **menu > Add to Home screen**).
+It opens straight to the Face ID screen.
+
 ## 8. Set a Bot password
 
 In the SwitchBot app, set a password on the Bot. Put the same one in `BOT_PASSWORD` in
