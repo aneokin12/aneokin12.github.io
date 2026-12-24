@@ -7,7 +7,7 @@
     "web": "node scripts/serve-local.mjs",
     "device": "node scripts/fake-device.mjs",
     "types": "wrangler types",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "wrangler types && tsc",
     "test": "vitest run",
     "configure": "node scripts/configure.mjs",
     "deploy": "wrangler deploy"
