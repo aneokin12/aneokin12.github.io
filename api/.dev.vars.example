@@ -1,0 +1,11 @@
+# Local development only. Copy to .dev.vars (gitignored).
+# Production secrets are set with `npm run configure`, never written here.
+RP_ID=localhost
+ORIGIN=http://localhost:8000
+DEVICE_SECRET=local-device-secret
+CMD_HMAC_KEY=local-cmd-key
+CODE_PEPPER=local-pepper
+TOKEN_KEY=local-token-key
+SETUP_TOKEN=local-setup-token-0123456789abcdef
+# Cloudflare's published always-pass test key
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA

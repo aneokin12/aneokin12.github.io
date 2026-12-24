@@ -1,0 +1,27 @@
+{
+  "name": "door-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "web": "node scripts/serve-local.mjs",
+    "device": "node scripts/fake-device.mjs",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "configure": "node scripts/configure.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^14.2.1",
+    "hono": "^5.0.5"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@simplewebauthn/browser": "^14.2.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.0 || ^5.0.0",
+    "wrangler": "^4.177.0",
+    "ws": "^8.18.0"
+  }
+}
