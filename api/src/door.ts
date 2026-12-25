@@ -4,7 +4,7 @@ import { endOfLocalDay, inSchedule, type Schedule } from "./time";
 
 export type OpenResult =
   | "opened" | "invalid_code" | "unauthorized" | "door_offline" | "busy" | "press_failed" | "unconfirmed";
-export type Purpose = "unlock" | "admin" | "register";
+export type Purpose = "unlock" | "admin" | "control" | "register";
 export type PassKind = "hour" | "tonight" | "week" | "weekly";
 export type Role = "owner" | "resident";
 
@@ -15,6 +15,7 @@ const DAY = 24 * HOUR;
 const IP_LIMIT = { failures: 5, window: 10 * MINUTE };
 const GLOBAL_LIMIT = { failures: 20, window: HOUR };
 const CHALLENGE_TTL = MINUTE;
+const CONTROL_CHALLENGE_TTL = 3 * MINUTE; // on a computer, Face ID means scanning a QR code first
 const INVITE_TTL = DAY;
 const AUDIT_TTL = 90 * DAY;
 const DEVICE_STALE = 75_000; // the device pings every 30 s
@@ -39,6 +40,7 @@ CREATE INDEX IF NOT EXISTS attempts_at ON attempts (at);
 CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL,
   actor TEXT, pass_id TEXT, result TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_at ON audit (at);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 type PassRow = {
@@ -46,6 +48,9 @@ type PassRow = {
   max_uses: number | null; uses: number; created_by: string; created_at: number; revoked_at: number | null;
 };
 type ResidentRow = { id: string; name: string; role: Role; created_at: number };
+export type CommandResult = { ok: true; data: string } | { ok: false; error: "unauthorized" | "door_offline" | "busy" | "unconfirmed" | "device_failed"; detail?: string };
+type DeviceReply = { ok: boolean; err?: string; data?: unknown };
+type DeviceState = { info?: Record<string, unknown>; infoAt?: number; connectedAt?: number; disconnectedAt?: number };
 type Audit = { kind: string; actor?: string; passId?: string; result?: string; detail?: string };
 
 /**
@@ -58,10 +63,12 @@ export class Door extends DurableObject<Cloudflare.Env> {
   // Overridden in tests.
   now = () => Date.now();
   resultTimeout = 15_000;
+  commandTimeout = 20_000; // a Wi-Fi or Bluetooth scan takes most of 10 s
 
   // Safe to keep in memory: the HTTP request waiting on it keeps the object awake.
   private pending: { id: string; settle: (r: { ok: boolean; err?: string }) => void } | null = null;
   private opening = false;
+  private replies = new Map<string, (r: DeviceReply) => void>();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -100,16 +107,23 @@ export class Door extends DurableObject<Cloudflare.Env> {
     const { 0: client, 1: server } = new WebSocketPair();
     const old = this.ctx.getWebSockets("device").filter((ws) => ws.readyState === WebSocket.OPEN);
     this.ctx.acceptWebSocket(server, ["device"]);
-    server.serializeAttachment({ connectedAt: Date.now() });
+    const connectedAt = Date.now();
+    server.serializeAttachment({ connectedAt });
+    this.saveDevice({ connectedAt });
     for (const ws of old) ws.close(4000, "replaced");
     if (old.length) this.audit({ kind: "device_replaced" });
     return new Response(null, { status: 101, webSocket: client });
   }
 
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
-    if (typeof raw !== "string" || raw.length > 1024) return;
-    let m: { t?: unknown; id?: unknown; ok?: unknown; err?: unknown };
+    if (typeof raw !== "string" || raw.length > 4096) return;
+    let m: { t?: unknown; id?: unknown; ok?: unknown; err?: unknown; data?: unknown };
     try { m = JSON.parse(raw); } catch { return; }
+    if (m?.t === "info") return this.saveInfo(m.data);
+    if (m?.t === "reply" && typeof m.id === "string") {
+      this.replies.get(m.id)?.({ ok: m.ok === true, err: typeof m.err === "string" ? m.err.slice(0, 40) : undefined, data: m.data });
+      return;
+    }
     if (m?.t !== "result" || typeof m.id !== "string" || typeof m.ok !== "boolean") return;
     const err = DEVICE_ERRORS.includes(m.err as string) ? (m.err as string) : undefined;
     if (this.pending?.id === m.id) {
@@ -122,6 +136,7 @@ export class Door extends DurableObject<Cloudflare.Env> {
   }
 
   webSocketClose(ws: WebSocket, code: number) {
+    if (code !== 4000) this.saveDevice({ disconnectedAt: Date.now() }); // 4000 = replaced, so still online
     try { ws.close(code === 1005 || code === 1006 ? 1000 : code); } catch { /* already closed */ }
   }
 
@@ -141,11 +156,85 @@ export class Door extends DurableObject<Cloudflare.Env> {
 
   online(): boolean { return this.liveDevice() !== null; }
 
+  // ---- Control page. Owner only, and checked again on every call. ----
+
+  private setting<T>(key: string): T | undefined {
+    const row = this.one<{ value: string }>("SELECT value FROM settings WHERE key = ?", key);
+    return row && (JSON.parse(row.value) as T);
+  }
+  private saveSetting(key: string, value: unknown) {
+    this.sql.exec("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      key, JSON.stringify(value));
+  }
+  private saveDevice(change: DeviceState) {
+    this.saveSetting("device", { ...this.setting<DeviceState>("device"), ...change });
+  }
+  private saveInfo(info: unknown) {
+    if (typeof info === "object" && info !== null && !Array.isArray(info)) {
+      this.saveDevice({ info: info as Record<string, unknown>, infoAt: Date.now() });
+    }
+  }
+  private guestsPaused(): boolean { return this.setting<boolean>("guestsPaused") ?? false; }
+
+  controlState(callerId: string) {
+    const me = this.resident(callerId);
+    if (me?.role !== "owner") return null;
+    const { info = null, infoAt = null, connectedAt = null, disconnectedAt } = this.setting<DeviceState>("device") ?? {};
+    const online = this.online();
+    // A device that loses power never says goodbye, so its last ping may be the best clue.
+    const pings = this.ctx.getWebSockets("device").map((ws) => this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0);
+    const lastSeenAt = online ? Date.now() : Math.max(disconnectedAt ?? 0, connectedAt ?? 0, infoAt ?? 0, ...pings) || null;
+    return { me: { name: me.name }, online, connectedAt, lastSeenAt, info, infoAt, guestsPaused: this.guestsPaused() };
+  }
+
+  setGuestsPaused(callerId: string, paused: boolean): boolean {
+    const me = this.resident(callerId);
+    if (me?.role !== "owner") return false;
+    if (paused !== this.guestsPaused()) {
+      this.saveSetting("guestsPaused", paused);
+      this.audit({ kind: paused ? "guests_paused" : "guests_resumed", actor: me.name });
+    }
+    return true;
+  }
+
+  /**
+   * Sends a signed command and waits for the reply. `body` is passed on as exact text, because
+   * that's what is signed. It can hold a Wi-Fi password, so it's never stored or logged.
+   */
+  async command(callerId: string, name: string, body: string): Promise<CommandResult> {
+    const me = this.resident(callerId);
+    if (me?.role !== "owner") return { ok: false, error: "unauthorized" };
+    const ws = this.liveDevice();
+    if (!ws) return { ok: false, error: "door_offline" };
+    if (this.opening) return { ok: false, error: "busy" }; // never interrupt someone at the door
+
+    const id = crypto.randomUUID();
+    const exp = Math.floor(Date.now() / 1000) + COMMAND_TTL;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const reply = new Promise<DeviceReply | null>((resolve) => {
+      this.replies.set(id, resolve);
+      timer = setTimeout(() => resolve(null), this.commandTimeout);
+    });
+    try {
+      const mac = await hmacHex(this.env.CMD_HMAC_KEY, `cmd|${id}|${exp}|${body}`);
+      try { ws.send(JSON.stringify({ t: "cmd", id, exp, mac, body })); } catch { return { ok: false, error: "door_offline" }; }
+      const r = await reply;
+      if (!r) return { ok: false, error: "unconfirmed" };
+      if (!r.ok) return r.err === "busy" ? { ok: false, error: "busy" } : { ok: false, error: "device_failed", detail: r.err };
+      if (name === "info") this.saveInfo(r.data);
+      if (["wifi", "bot", "restart"].includes(name)) this.audit({ kind: "control", actor: me.name, detail: name });
+      return { ok: true, data: JSON.stringify(r.data ?? null) };
+    } finally {
+      clearTimeout(timer);
+      this.replies.delete(id);
+    }
+  }
+
   // ---- Opening ----
 
   async guestOpen(codeHash: string, ipHash: string): Promise<OpenResult> {
     const now = this.now();
-    if (this.lockedOut(ipHash, now)) return "invalid_code";
+    if (this.guestsPaused() || this.lockedOut(ipHash, now)) return "invalid_code";
 
     const pass = this.one<PassRow>("SELECT * FROM passes WHERE code_hash = ?", codeHash);
     if (!pass || !this.usable(pass, now)) {
@@ -241,7 +330,7 @@ export class Door extends DurableObject<Cloudflare.Env> {
     const id = crypto.randomUUID();
     this.sql.exec("DELETE FROM challenges WHERE expires_at <= ?", this.now());
     this.sql.exec("INSERT INTO challenges (id, challenge, purpose, context, expires_at) VALUES (?,?,?,?,?)",
-      id, challenge, purpose, context ?? null, this.now() + CHALLENGE_TTL);
+      id, challenge, purpose, context ?? null, this.now() + (purpose === "control" ? CONTROL_CHALLENGE_TTL : CHALLENGE_TTL));
     return id;
   }
 
@@ -311,12 +400,15 @@ export class Door extends DurableObject<Cloudflare.Env> {
       `SELECT * FROM passes WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
        AND (max_uses IS NULL OR uses < max_uses) ORDER BY created_at DESC`, now).toArray();
     const activity = this.sql.exec<{ id: string; at: number; kind: string; actor: string | null; result: string | null; detail: string | null }>(
-      "SELECT id, at, kind, actor, result, detail FROM audit ORDER BY at DESC, rowid DESC LIMIT 40").toArray();
+      // Roommates don't need to see what the owner does to the hardware.
+      "SELECT id, at, kind, actor, result, detail FROM audit WHERE kind != 'control' OR ? = 'owner' ORDER BY at DESC, rowid DESC LIMIT 40",
+      me.role).toArray();
     const residents = this.sql.exec<ResidentRow>("SELECT * FROM residents ORDER BY created_at").toArray();
     const invites = this.sql.exec<{ hash: string; name: string; expires_at: number }>(
       "SELECT hash, name, expires_at FROM registration_tokens WHERE kind = 'invite' AND used_at IS NULL AND expires_at > ?", now).toArray();
     return {
       me: { id: me.id, name: me.name, role: me.role },
+      guestsPaused: this.guestsPaused(),
       passes: passes.map((p) => ({
         id: p.id, label: p.label, tail: p.tail, expiresAt: p.expires_at,
         schedule: p.schedule ? (JSON.parse(p.schedule) as Schedule) : null, maxUses: p.max_uses, uses: p.uses,

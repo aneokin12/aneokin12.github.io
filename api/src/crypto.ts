@@ -24,18 +24,21 @@ const unb64url = (s: string) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
 
 export const randomToken = () => toHex(crypto.getRandomValues(new Uint8Array(32)));
 
-export async function signToken(key: string, sub: string, exp: number): Promise<string> {
-  const body = b64url(JSON.stringify({ sub, exp }));
+/** What a session may be used for. A guest-pass session can't reach the control page. */
+export type Scope = "admin" | "control";
+
+export async function signToken(key: string, sub: string, exp: number, scope: Scope): Promise<string> {
+  const body = b64url(JSON.stringify({ sub, exp, scope }));
   return `${body}.${await hmacHex(key, body)}`;
 }
 
-/** Returns the resident ID, or null if the token is forged or expired. */
-export async function readToken(key: string, token: string, now: number): Promise<string | null> {
+/** Returns the resident ID, or null if the token is forged, expired, or for something else. */
+export async function readToken(key: string, token: string, now: number, scope: Scope): Promise<string | null> {
   const [body, sig, extra] = token.split(".");
   if (!body || !sig || extra !== undefined) return null;
   if (!(await safeEqual(sig, await hmacHex(key, body)))) return null;
-  const { sub, exp } = JSON.parse(unb64url(body)) as { sub: string; exp: number };
-  return exp > now ? sub : null;
+  const t = JSON.parse(unb64url(body)) as { sub: string; exp: number; scope: string };
+  return t.exp > now && t.scope === scope ? t.sub : null;
 }
 
 // No I, L, O, 0 or 1, so codes survive being read aloud.

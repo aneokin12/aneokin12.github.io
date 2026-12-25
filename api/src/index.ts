@@ -16,10 +16,11 @@ type App = { Bindings: Cloudflare.Env; Variables: { caller: string } };
 type Ctx = Context<App>;
 
 const ADMIN_TTL = 15 * 60_000;
+const CONTROL_TTL = 10 * 60_000;
 
 const STATUS = {
-  bad_request: 400, unauthorized: 401, invalid_code: 403, bot_check_failed: 403,
-  not_found: 404, busy: 409, server_error: 500, press_failed: 502, door_offline: 503, unconfirmed: 504,
+  bad_request: 400, unauthorized: 401, invalid_code: 403, owner_only: 403, bot_check_failed: 403,
+  not_found: 404, busy: 409, server_error: 500, press_failed: 502, device_failed: 502, door_offline: 503, unconfirmed: 504,
 } as const;
 const fail = (c: Ctx, error: keyof typeof STATUS) => c.json({ error }, STATUS[error]);
 const door = (c: Ctx) => c.env.DOOR.getByName("main");
@@ -99,9 +100,9 @@ app.post("/guest/open", async (c) => {
 
 app.post("/auth/options", async (c) => {
   const { purpose } = await body(c);
-  if (purpose !== "unlock" && purpose !== "admin") return fail(c, "bad_request");
+  if (purpose !== "unlock" && purpose !== "admin" && purpose !== "control") return fail(c, "bad_request");
   // No allowCredentials: the phone offers whichever passkey it has for this site.
-  const options = await generateAuthenticationOptions({ rpID: c.env.RP_ID, userVerification: "required", timeout: 60_000 });
+  const options = await generateAuthenticationOptions({ rpID: c.env.RP_ID, userVerification: "required", timeout: purpose === "control" ? 180_000 : 60_000 });
   const challengeId = await door(c).createChallenge(options.challenge, purpose);
   return c.json({ challengeId, options });
 });
@@ -200,12 +201,12 @@ app.post("/admin/session", async (c) => {
   const id = await verifyPasskey(c, "admin");
   if (!id || !(await door(c).getResident(id))) return fail(c, "unauthorized");
   const expiresAt = Date.now() + ADMIN_TTL;
-  return c.json({ token: await signToken(c.env.TOKEN_KEY, id, expiresAt), expiresAt });
+  return c.json({ token: await signToken(c.env.TOKEN_KEY, id, expiresAt, "admin"), expiresAt });
 });
 
 app.use("/admin/*", async (c, next) => {
   const token = (c.req.header("Authorization") ?? "").replace(/^Bearer /, "");
-  const caller = await readToken(c.env.TOKEN_KEY, token, Date.now());
+  const caller = await readToken(c.env.TOKEN_KEY, token, Date.now(), "admin");
   // The Durable Object checks again on each call. This keeps a removed resident out of validation too.
   if (!caller || !(await door(c).getResident(caller))) return fail(c, "unauthorized");
   c.set("caller", caller);
@@ -252,6 +253,65 @@ app.delete("/admin/residents/:id", async (c) => {
   const r = await door(c).removeResident(c.get("caller"), c.req.param("id"));
   if (r === "ok") return c.json({ ok: true });
   return fail(c, r === "self" ? "bad_request" : "unauthorized");
+});
+
+// ---- Control page. Its own Face ID prompt and session, and only for the owner. ----
+
+app.post("/control/session", async (c) => {
+  const id = await verifyPasskey(c, "control");
+  const who = id && (await door(c).getResident(id));
+  if (!who) return fail(c, "unauthorized");
+  if (who.role !== "owner") return fail(c, "owner_only");
+  const expiresAt = Date.now() + CONTROL_TTL;
+  return c.json({ token: await signToken(c.env.TOKEN_KEY, who.id, expiresAt, "control"), expiresAt });
+});
+
+app.use("/control/*", async (c, next) => {
+  const token = (c.req.header("Authorization") ?? "").replace(/^Bearer /, "");
+  const caller = await readToken(c.env.TOKEN_KEY, token, Date.now(), "control");
+  if (!caller || (await door(c).getResident(caller))?.role !== "owner") return fail(c, "unauthorized");
+  c.set("caller", caller);
+  await next();
+});
+
+app.get("/control/state", async (c) => {
+  const state = await door(c).controlState(c.get("caller"));
+  return state ? c.json(state) : fail(c, "unauthorized");
+});
+
+app.post("/control/guests", async (c) => {
+  const { paused } = await body(c);
+  if (typeof paused !== "boolean") return fail(c, "bad_request");
+  return (await door(c).setGuestsPaused(c.get("caller"), paused)) ? c.json({ ok: true }) : fail(c, "unauthorized");
+});
+
+/** Rebuilds a command from known fields only, or returns null. The firmware checks these limits too. */
+function parseCommand(b: Record<string, unknown>): { c: string; [k: string]: string } | null {
+  switch (b.c) {
+    case "info": case "wifi_scan": case "bot_scan": case "identify": case "restart":
+      return { c: b.c };
+    case "wifi": {
+      const ssid = str(b.ssid, 32), password = str(b.password, 63);
+      const bytes = new TextEncoder().encode(ssid).length;
+      if (bytes < 1 || bytes > 32 || typeof b.password !== "string" || password !== b.password) return null;
+      return password === "" || password.length >= 8 ? { c: "wifi", ssid, password } : null;
+    }
+    case "bot": {
+      const mac = str(b.mac, 17).toLowerCase();
+      if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac)) return null;
+      if (b.password === undefined) return { c: "bot", mac }; // keeps the password it has
+      return typeof b.password === "string" && /^[\x20-\x7e]{0,20}$/.test(b.password) ? { c: "bot", mac, password: b.password } : null;
+    }
+    default: return null;
+  }
+}
+
+app.post("/control/command", async (c) => {
+  const cmd = parseCommand(await body(c));
+  if (!cmd) return fail(c, "bad_request");
+  const r = await door(c).command(c.get("caller"), cmd.c, JSON.stringify(cmd));
+  if (r.ok) return c.json({ ok: true, data: JSON.parse(r.data) });
+  return c.json({ error: r.error, detail: r.detail }, STATUS[r.error]);
 });
 
 export default app;

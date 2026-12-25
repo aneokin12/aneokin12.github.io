@@ -7,6 +7,10 @@ describe("crypto", () => {
     expect(await hmacHex("test-key", "open|11111111-2222-4333-8444-555555555555|1800000000"))
       .toBe("6cae0492f48cd7b61f9bd08f67e9161c1c974dd20b5a9dbbb7ef5e52fc0f5a27");
   });
+  it("matches the shared control-command vector", async () => {
+    expect(await hmacHex("test-key", 'cmd|11111111-2222-4333-8444-555555555555|1800000000|{"c":"wifi","ssid":"Home","password":"pässword"}'))
+      .toBe("3b69772ce494623bd9e9b871b1a07fe1720fd9c7a2d333d59dd5365434ebe3ec");
+  });
   it("makes readable codes that use the whole alphabet", () => {
     const codes = Array.from({ length: 500 }, generateCode);
     for (const c of codes) expect(c).toMatch(/^[A-HJKMNP-Z2-9]{8}$/);
@@ -22,12 +26,13 @@ describe("crypto", () => {
     expect(ipBucket("203.0.113.9")).toBe("203.0.113.9");
   });
   it("rejects forged and expired admin tokens", async () => {
-    const t = await signToken("k", "me", 1000);
-    expect(await readToken("k", t, 999)).toBe("me");
-    expect(await readToken("k", t, 1000)).toBeNull();
-    expect(await readToken("other", t, 999)).toBeNull();
-    expect(await readToken("k", "x" + t, 999)).toBeNull();
-    expect(await readToken("k", "", 999)).toBeNull();
+    const t = await signToken("k", "me", 1000, "admin");
+    expect(await readToken("k", t, 999, "admin")).toBe("me");
+    expect(await readToken("k", t, 999, "control")).toBeNull();
+    expect(await readToken("k", t, 1000, "admin")).toBeNull();
+    expect(await readToken("other", t, 999, "admin")).toBeNull();
+    expect(await readToken("k", "x" + t, 999, "admin")).toBeNull();
+    expect(await readToken("k", "", 999, "admin")).toBeNull();
   });
 });
 

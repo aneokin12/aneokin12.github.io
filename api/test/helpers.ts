@@ -46,10 +46,16 @@ export async function connectDevice(mode: Mode = "ok") {
   const ws = res.webSocket!;
   ws.accept();
   const device = { ws, mode, opens: [] as { id: string; exp: number; mac: string }[], closed: 0,
+    commands: [] as Record<string, string>[], reply: { ok: true } as Record<string, unknown>,
     send: (o: unknown) => ws.send(JSON.stringify(o)) };
   ws.addEventListener("close", (e) => { device.closed = e.code; });
   const handle = async (e: MessageEvent) => {
     const m = JSON.parse(e.data as string);
+    if (m.t === "cmd" && m.mac === (await hmacHex("test-key", `cmd|${m.id}|${m.exp}|${m.body}`))) {
+      device.commands.push(JSON.parse(m.body));
+      if (device.mode !== "silent") device.send({ t: "reply", id: m.id, ...device.reply });
+      return;
+    }
     if (m.t !== "open" || m.mac !== (await hmacHex("test-key", `open|${m.id}|${m.exp}`))) return;
     device.opens.push(m);
     if (device.mode === "ok") device.send({ t: "result", id: m.id, ok: true });
@@ -125,7 +131,7 @@ export async function register(token: string, name?: string) {
   return { key, status: v.status };
 }
 
-export async function passkeyCall(key: Passkey, purpose: "unlock" | "admin", path: string, opts = {}) {
+export async function passkeyCall(key: Passkey, purpose: "unlock" | "admin" | "control", path: string, opts = {}) {
   const o = await post("/auth/options", { purpose });
   return post(path, { challengeId: o.json.challengeId, response: await key.sign(o.json.options, opts) });
 }
@@ -134,6 +140,10 @@ export const unlock = (key: Passkey) => passkeyCall(key, "unlock", "/resident/op
 export async function signIn(key: Passkey) {
   const r = await passkeyCall(key, "admin", "/admin/session");
   return { Authorization: `Bearer ${r.json.token}` };
+}
+export async function controlSession(key: Passkey) {
+  const r = await passkeyCall(key, "control", "/control/session");
+  return { status: r.status, auth: { Authorization: `Bearer ${r.json.token}` } };
 }
 export async function owner() {
   const { key } = await register(SETUP, "Owner");
