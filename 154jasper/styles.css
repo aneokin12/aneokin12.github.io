@@ -147,3 +147,42 @@ input.code::placeholder { text-transform: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .leaving { display: none; }
 }
+
+/* Control */
+.narrow { max-width: 390px; width: 100%; margin: 0 auto; }
+.cards { display: grid; gap: 14px; align-items: start; }
+.control .card { min-width: 0; }
+.row-plain { display: flex; align-items: center; gap: 12px; }
+.lamp { width: 12px; height: 12px; border-radius: 50%; background: var(--error); flex-shrink: 0; }
+.lamp[data-on="yes"] { background: var(--accent); }
+.lamp[data-on="idle"] { background: #59616C; }
+.lamp[data-on="part"] { background: #F2C14E; }
+.warnings { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.warnings:empty { display: none; }
+.warnings li, .note { padding: 10px 14px; border: 1px solid #3D3520; border-radius: 12px; background: #1F1B10; color: #F2D48A; font-size: 14px; }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.mono { font-family: var(--mono); font-size: 13px; }
+.result { font-size: 14px; color: var(--muted); }
+.result:empty, .card > .stack:empty { display: none; }
+.result[data-tone="good"] { color: var(--accent-text); }
+.result[data-tone="bad"] { color: var(--error); }
+.pick { width: 100%; min-height: 48px; border: 0; background: none; text-align: left; font-size: 15px; }
+.pick:not(:disabled):hover { background: rgb(255 255 255 / .04); }
+.control .list { background: var(--bg); overflow: hidden; }
+.signal { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; vertical-align: -1px; }
+.signal i { width: 3px; border-radius: 1px; background: var(--border); }
+.signal i:nth-child(1) { height: 5px; } .signal i:nth-child(2) { height: 8px; }
+.signal i:nth-child(3) { height: 11px; } .signal i:nth-child(4) { height: 14px; }
+.signal[data-level="1"] i:nth-child(-n+1) { background: var(--error); }
+.signal[data-level="2"] i:nth-child(-n+2), .signal[data-level="3"] i:nth-child(-n+3), .signal[data-level="4"] i { background: var(--accent); }
+.switch { position: relative; width: 52px; height: 32px; padding: 0; border: 0; border-radius: 999px; background: var(--border); flex-shrink: 0; transition: background .2s; }
+.switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--text); transition: transform .25s var(--ease); }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--on-accent); }
+@media (min-width: 860px) {
+  .view.control { max-width: 920px; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview { grid-column: 1 / -1; }
+}

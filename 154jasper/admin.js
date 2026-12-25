@@ -1,6 +1,6 @@
 import * as api from "./api.js";
 import { go, problem } from "./app.js";
-import { h, heading, icon, swap } from "./dom.js";
+import { clear, h, heading, icon, swap, twoTap } from "./dom.js";
 
 const TZ = "America/Los_Angeles"; // the door's clock, whatever the phone's is
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -46,6 +46,9 @@ function describe(a) {
     case "invite_created": return [`${a.detail} invited · ${a.actor}`];
     case "resident_added": return [`${a.actor} set up Face ID`];
     case "resident_removed": return [`${a.detail} removed · ${a.actor}`];
+    case "guests_paused": return [`Guest codes paused · ${a.actor}`];
+    case "guests_resumed": return [`Guest codes back on · ${a.actor}`];
+    case "control": return [`${{ wifi: "Wi-Fi change started", bot: "SwitchBot changed", restart: "Door device restarted" }[a.detail] ?? "Control"} · ${a.actor}`];
     case "device_replaced": return ["Door device reconnected"];
     default: return [a.kind];
   }
@@ -84,9 +87,12 @@ function choices(cls, options, initial, onpick) {
 
 export function adminView({ start = false } = {}) {
   const body = h("div", { class: "stack admin-body" });
+  const controlLink = h("button", { type: "button", class: "link boxed", hidden: true, onclick: () => go("control", { start: true }) },
+    icon("chip", 16), "Control");
   const view = h("div", { class: "view admin" },
     h("header", { class: "bar" },
-      h("button", { type: "button", class: "link", onclick: () => go("resident") }, icon("back", 18), "Front door")),
+      h("button", { type: "button", class: "link", onclick: () => go("resident") }, icon("back", 18), "Front door"),
+      controlLink),
     body);
   let timer;
 
@@ -142,28 +148,12 @@ export function adminView({ start = false } = {}) {
       const next = await attempt(api.admin.state, complain);
       if (next && panel.isConnected) { state = next; paint(); }
     };
-    const clear = (slot) => { for (const el of slot.children) { el.classList.add("leaving"); setTimeout(() => el.remove(), 200); } };
 
-    // A second tap confirms, so a slip doesn't lock out a guest.
-    const revokeButton = (p) => {
-      let armed;
-      const b = h("button", {
-        type: "button", class: "btn danger", "aria-label": `Revoke pass for ${p.label}`,
-        onclick: async () => {
-          if (!armed) {
-            b.textContent = "Tap again";
-            armed = setTimeout(() => { armed = undefined; b.textContent = "Revoke"; }, 3000);
-            return;
-          }
-          clearTimeout(armed);
-          b.disabled = true;
-          complain("");
-          await attempt(() => api.admin.revokePass(p.id), complain);
-          refresh();
-        },
-      }, "Revoke");
-      return b;
-    };
+    const revokeButton = (p) => twoTap("Revoke", `Revoke pass for ${p.label}`, async () => {
+      complain("");
+      await attempt(() => api.admin.revokePass(p.id), complain);
+      await refresh();
+    });
 
     const paint = () => {
       // Minutes tick down even when the data hasn't changed. Skip repaints that would change nothing.
@@ -172,6 +162,7 @@ export function adminView({ start = false } = {}) {
       shown = key;
       passes.replaceChildren(
         h("h2", {}, `Active · ${state.passes.length}`),
+        ...(state.guestsPaused ? [h("p", { class: "note" }, "Guest codes are paused, so none of these work right now.")] : []),
         ...state.passes.map((p) => {
           const fresh = !seen.has(p.id);
           seen.add(p.id);
@@ -316,6 +307,7 @@ export function adminView({ start = false } = {}) {
       h("section", { class: "col gap10" }, h("h2", {}, "Residents"), residents, inviteSlot,
         isOwner && h("button", { type: "button", class: "btn ghost compact wide", onclick: showInvite }, "Invite a roommate"),
         h("p", { class: "small" }, "Roommates join with a one-time invite link and set up their own Face ID passkey. Only residents can see this page.")));
+    controlLink.hidden = !isOwner;
     paint();
     swap(body, panel);
     clearInterval(timer);

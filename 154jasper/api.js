@@ -1,21 +1,24 @@
 import { API_URL } from "./config.js";
 
 export class ApiError extends Error {
-  constructor(code) {
+  constructor(code, detail) {
     super(code);
     this.code = code;
+    this.detail = detail;
   }
 }
 
 // In memory only. Other pages on this site share its storage, so the token never goes there.
 let session = null;
+let controlSession = null; // separate Face ID prompt, owner only
 export const signedIn = () => session !== null && session.expiresAt > Date.now();
 export const signOut = () => { session = null; };
 
 async function request(method, path, body, timeout = 25000) {
   const headers = {};
   if (body) headers["content-type"] = "application/json";
-  if (path.startsWith("/admin/") && session) headers.authorization = `Bearer ${session.token}`;
+  const auth = path.startsWith("/admin/") ? session : path.startsWith("/control/") ? controlSession : null;
+  if (auth) headers.authorization = `Bearer ${auth.token}`;
   let res, data;
   try {
     res = await fetch(API_URL + path, {
@@ -25,7 +28,7 @@ async function request(method, path, body, timeout = 25000) {
   } catch {
     throw new ApiError("network");
   }
-  if (!res.ok) throw new ApiError(data?.error ?? "server_error");
+  if (!res.ok) throw new ApiError(data?.error ?? "server_error", data?.detail);
   return data;
 }
 
@@ -66,6 +69,18 @@ export async function register(token, name) {
   }
   return request("POST", "/register/verify", { token, challengeId, response });
 }
+
+export async function signInToControl() {
+  controlSession = await request("POST", "/control/session", await passkey("control"));
+}
+export const controlSignedIn = () => controlSession !== null && controlSession.expiresAt > Date.now();
+export const signOutOfControl = () => { controlSession = null; };
+
+export const control = {
+  state: () => request("GET", "/control/state"),
+  command: async (cmd) => (await request("POST", "/control/command", cmd, 30000)).data,
+  pauseGuests: (paused) => request("POST", "/control/guests", { paused }),
+};
 
 export const admin = {
   state: () => request("GET", "/admin/state"),

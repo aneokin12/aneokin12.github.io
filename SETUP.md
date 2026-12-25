@@ -99,8 +99,39 @@ In the SwitchBot app, set a password on the Bot. Put the same one in `BOT_PASSWO
 ## Later
 
 - **Lost every passkey:** run `npm run configure -- setup-link` in `api/` for a new owner link.
-- **New Wi-Fi:** edit `firmware/include/secrets.h` and flash again.
+- **New Wi-Fi:** use the control page, below. No flashing needed.
 - **Something's wrong:** type `status` in the monitor, or run `npx wrangler tail` in `api/`.
+
+## The control page
+
+<https://aneokin12.github.io/154jasper/#control>, or **Guest passes > Control**. Only the owner's Face ID
+opens it, with its own prompt each time and a 10 minute limit. Roommates can't get in.
+
+It changes the Wi-Fi network, chooses the SwitchBot and its password, pauses guest codes, blinks or
+restarts the Atom, and shows its connection, signal and health.
+
+- **Moving to a new network while the Atom is online:** change it from any phone. The Atom tries the new
+  network for 45 seconds and goes back to the old one if it can't reach the server through it.
+- **The old network is already gone:** plug the Atom into the computer and open the page there in Chrome
+  or Edge. Press **Connect** once. After that, the page notices by itself when the Atom is plugged in,
+  for as long as the page is open. It can't share the port with `pio device monitor`, so close that first.
+- **Face ID on a computer:** choose the phone option in the passkey prompt and scan the code. Both need
+  Bluetooth on.
+- **Linux only:** if the port won't open, add yourself to its group, then log out and in. It's `uucp` on
+  Arch and `dialout` on Ubuntu:
+
+```bash
+sudo usermod -aG "$(stat -c %G /dev/ttyUSB0 /dev/ttyACM0 2>/dev/null | head -1)" "$USER"
+```
+
+USB changes don't ask the server for permission, because anyone holding the Atom could already press its
+button or reflash it. Keep it somewhere only you can reach.
+
+### Turning it on for an Atom that's already set up
+
+1. Deploy the backend, from `api/`: `npx wrangler deploy`. Your secrets, passes and passkeys stay.
+2. Merge the page into `main`.
+3. Flash once, from `firmware/`: `pio run -t upload`. The saved SwitchBot and Wi-Fi stay.
 
 ## Working on it locally
 
@@ -119,5 +150,6 @@ npm run web
 npm run device -- ok
 ```
 
-`fail` and `silent` instead of `ok` simulate a broken or unresponsive Bot. Tests: `npm test` and
+`fail` and `silent` instead of `ok` simulate a broken or unresponsive Bot, and `old` simulates firmware
+from before the control page. Tests: `npm test` and
 `npm run typecheck` in `api/`, `pio test -e native` in `firmware/` (needs mbedtls 2.x headers).

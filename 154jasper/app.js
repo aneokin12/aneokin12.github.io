@@ -1,5 +1,6 @@
 import * as api from "./api.js";
 import { adminView } from "./admin.js";
+import { controlView } from "./control.js";
 import { TURNSTILE_SITE_KEY } from "./config.js";
 import { focusHeading, h, heading, icon, swap } from "./dom.js";
 
@@ -12,6 +13,8 @@ const PROBLEMS = {
   busy: ["One moment", "Someone else is opening the door right now. Try again in a few seconds."],
   network: ["No connection", "We couldn't reach the server. Check your internet and try again."],
   unauthorized: ["Passkey not recognized", "This passkey isn't set up for this door. Ask the owner for an invite link."],
+  owner_only: ["Owners only", "This page is only for the door's owner."],
+  device_failed: ["The door device couldn't do that", "Try again in a moment."],
   passkey_cancelled: ["Face ID didn't finish", "It was cancelled, or this phone has no passkey for the door yet. Try again, or ask the owner for an invite link."],
   no_passkey_support: ["Passkeys aren't available", "Open this page in Safari or Chrome instead of inside another app."],
 };
@@ -278,7 +281,7 @@ function registerView({ token, kind }) {
 
 // ---- Navigation ----
 
-const VIEWS = { guest: guestView, resident: residentView, admin: adminView, register: registerView };
+const VIEWS = { guest: guestView, resident: residentView, admin: adminView, control: controlView, register: registerView };
 let current;
 
 function render(name, props) {
@@ -303,7 +306,7 @@ function route() {
     history.replaceState(null, "", location.pathname);
     return key === "c" ? render("guest", { code: cleanCode(value) }) : render("register", { token: value, kind: key });
   }
-  render(hash === "resident" || hash === "admin" ? hash : "guest");
+  render(["resident", "admin", "control"].includes(hash) ? hash : "guest");
 }
 
 // Pages can't send frame-ancestors, so refuse to run inside someone else's frame.

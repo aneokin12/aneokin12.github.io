@@ -20,6 +20,8 @@ const PATHS = {
   back: ["M15 18l-6-6 6-6"],
   pass: ["M5 7h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2", "M8 7V5h8v2M3 12h18"],
   plus: ["M12 5v14M5 12h14"],
+  chip: ["M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2", "M10 2v4M14 2v4M10 18v4M14 18v4M2 10h4M2 14h4M18 10h4M18 14h4"],
+  usb: ["M12 22v-5M9 7V2M15 7V2M6 7h12v4a6 6 0 0 1-12 0z"],
   alert: ["M12 7v6", "M12 17h.01"],
 };
 
@@ -47,6 +49,34 @@ export function swap(stack, next) {
     setTimeout(() => old.remove(), 200);
   }
   stack.append(next);
+}
+
+/** Fades out whatever is in a .stack and leaves it empty. */
+export function clear(stack) {
+  for (const el of stack.children) {
+    el.classList.add("leaving");
+    setTimeout(() => el.remove(), 200);
+  }
+}
+
+/** A button that needs a second tap within 3 seconds, so a slip does nothing. */
+export function twoTap(label, name, action) {
+  let armed;
+  const b = h("button", {
+    type: "button", class: "btn danger", "aria-label": name,
+    onclick: async () => {
+      if (!armed) {
+        b.textContent = "Tap again";
+        armed = setTimeout(() => { armed = undefined; b.textContent = label; }, 3000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = undefined;
+      b.disabled = true;
+      try { await action(); } finally { b.disabled = false; b.textContent = label; }
+    },
+  }, label);
+  return b;
 }
 
 /** Puts keyboard and screen reader focus on a result heading. */
