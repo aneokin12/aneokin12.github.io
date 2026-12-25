@@ -1,0 +1,25 @@
+{
+  "version": "2.0.0",
+  "parts": [
+    {
+      "file": "bootloader.bin",
+      "address": 4096,
+      "sha256": "3d234a7471f67b013686dabd4dee7c1fa915c9928463616a94bc9297acf1abf8"
+    },
+    {
+      "file": "partitions.bin",
+      "address": 32768,
+      "sha256": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7"
+    },
+    {
+      "file": "boot_app0.bin",
+      "address": 57344,
+      "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+    },
+    {
+      "file": "firmware.bin",
+      "address": 65536,
+      "sha256": "dc958cf15f9b75f0a5934d437bfc0b6804be007d26c74d36e767ba22501206d4"
+    }
+  ]
+}

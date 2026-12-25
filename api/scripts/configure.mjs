@@ -116,7 +116,7 @@ async function main() {
 `, { mode: 0o600 });
   await replaceIn("154jasper/config.js", /API_URL = ".*"/, `API_URL = "https://${host}"`);
   await replaceIn("154jasper/config.js", /TURNSTILE_SITE_KEY = ".*"/, `TURNSTILE_SITE_KEY = "${siteKey}"`);
-  await replaceIn("154jasper/index.html", /connect-src [^;]+;/, `connect-src https://${host};`);
+  await replaceIn("154jasper/index.html", /connect-src [^;]+;/, `connect-src 'self' https://${host};`);
 
   console.log(`
 Done. Next:

@@ -16,6 +16,7 @@ const FILTERS = [0x0403, 0x1a86, 0x10c4].map((usbVendorId) => ({ usbVendorId }))
  *        in_use       plugged in, but another program has the port
  *        silent       plugged in, not answering (older firmware, or some other device)
  *        ready        plugged in and answering
+ *        flashing     being given new firmware
  */
 export class UsbLink {
   state = "unpaired";
@@ -85,6 +86,24 @@ export class UsbLink {
       await this.#tryAll();
     });
   };
+
+  /** Can the firmware be replaced now? Works on an Atom that doesn't answer, too. */
+  get canFlash() { return this.#port !== null && ["ready", "silent"].includes(this.state); }
+
+  /** Lends the port to `work(port)`, then reconnects whether it worked or not. Resolves once that's done. */
+  async flash(work) {
+    let failure = null;
+    await this.#inTurn(async () => {
+      const port = this.#port;
+      if (!port) { failure = new ApiError("door_offline"); return; }
+      await this.#detach();
+      this.#set("flashing");
+      try { await work(port); } catch (err) { failure = err; }
+      await port.close().catch(() => {}); // normally closed already
+      await this.#attach(port);
+    });
+    if (failure) throw failure;
+  }
 
   async #attach(port) {
     if (this.#port === port && this.state === "ready") return;

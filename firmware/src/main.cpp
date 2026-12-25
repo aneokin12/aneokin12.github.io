@@ -38,7 +38,7 @@
 
 #include "protocol.h"
 #include "root_cas.h"
-#if __has_include("secrets.h")
+#if __has_include("secrets.h") && !defined(NO_SECRETS)  // NO_SECRETS = the build the control page flashes
 #include "secrets.h"
 #define HAVE_SECRETS 1
 #endif

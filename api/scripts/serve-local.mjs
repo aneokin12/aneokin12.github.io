@@ -18,7 +18,7 @@ createServer(async (req, res) => {
   const name = file === "." || file === "" ? "index.html" : file;
   try {
     let data = await readFile(ROOT + name);
-    if (name === "index.html") data = String(data).replace(/connect-src \S+;/, `connect-src ${API};`);
+    if (name === "index.html") data = String(data).replace(/connect-src [^;]+;/, `connect-src 'self' ${API};`);
     if (name === "config.js") {
       data = String(data).replace(/API_URL = ".*"/, `API_URL = "${API}"`)
         .replace(/TURNSTILE_SITE_KEY = ".*"/, `TURNSTILE_SITE_KEY = "${TEST_SITE_KEY}"`);

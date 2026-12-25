@@ -1,6 +1,7 @@
 import * as api from "./api.js";
 import { go, problem } from "./app.js";
 import { clear, h, heading, icon, swap, twoTap } from "./dom.js";
+import { flashAtom } from "./flash.js";
 import { UsbLink } from "./usb.js";
 
 const POLL = 5000;
@@ -210,13 +211,14 @@ export function controlView({ start = false } = {}) {
         opening: `Plugged into ${here}. Waiting for it to answer…`,
         in_use: `Plugged into ${here}, but another program is using it. Close the serial monitor, then try again.`,
         silent: `Something is plugged into ${here}, but it isn't answering. The Atom may need the new firmware.`,
+        flashing: `Plugged into ${here}. Flashing it now…`,
         ready: `Plugged into ${here}. Changes on this page go through the cable.`,
       }[usb.state];
       if (usbText.textContent !== text) usbText.textContent = text;
       usbLamp.dataset.on = usb.state === "ready" || (usb.state === "unsupported" && elsewhere) ? "yes"
-        : ["opening", "in_use", "silent"].includes(usb.state) ? "part" : "idle";
+        : ["opening", "in_use", "silent", "flashing"].includes(usb.state) ? "part" : "idle";
       nameField.hidden = usb.state !== "unpaired";
-      connect.hidden = ["unsupported", "opening", "ready"].includes(usb.state);
+      connect.hidden = ["unsupported", "opening", "ready", "flashing"].includes(usb.state);
       connect.textContent = usb.state === "in_use" || usb.state === "silent" ? "Try again" : "Connect";
     };
 
@@ -242,13 +244,15 @@ export function controlView({ start = false } = {}) {
           switching = false;
           if (trial.ok) say(wifiResult, `Done. The door is on ${ssid}${details().server || state.online ? "" : ", but it hasn't reached its server yet"}.`, "good");
           else say(wifiResult, `${(WIFI_ERRORS[trial.err] ?? WIFI_ERRORS.failed).replace("{new}", ssid)} It went back to ${oldSsid || "how it was"}.`, "bad");
-          return paint();
+          paint();
+          return trial.ok;
         }
         await new Promise((r) => setTimeout(r, 2500));
       }
       switching = false;
       say(wifiResult, "No word from the door yet. It goes back to the old network by itself. If it stays offline, plug it into your computer.", "bad");
       paint();
+      return false;
     };
 
     const askPassword = (net) => {
@@ -315,6 +319,85 @@ export function controlView({ start = false } = {}) {
         h("button", { type: "button", class: "btn ghost compact", onclick: () => clear(wifiSlot) }, "Cancel")));
     }));
     const wifiCard = card("Wi-Fi", wifiFacts, changeWifi, wifiSlot, wifiResult);
+
+    // ---- Flash ----
+
+    const flashWifi = h("input", { id: "flash-ssid", maxlength: "32", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
+    const flashWifiPw = h("input", { id: "flash-wifi-password", type: "password", maxlength: "63", autocomplete: "off" });
+    const flashBotPw = h("input", { id: "flash-bot-password", type: "password", maxlength: "20", autocomplete: "off" });
+    const flashButton = h("button", { class: "btn primary compact" }, "Flash to Atom");
+    const flashBar = h("progress", { max: "100", value: "0", hidden: true, "aria-label": "Flashing" });
+    const flashResult = message();
+    const keepOpen = (e) => e.preventDefault(); // asks before closing the tab halfway through
+    let flashing = false;
+    const field = (label, input) => h("div", { class: "col gap8" }, h("label", { for: input.id, class: "label" }, label), input);
+
+    const flash = async () => {
+      const ssid = flashWifi.value, wifiPw = flashWifiPw.value, botPw = flashBotPw.value;
+      const bad = (text, input) => { say(flashResult, text, "bad"); input.focus(); };
+      if (new TextEncoder().encode(ssid).length > 32) return bad("That network name is too long.", flashWifi);
+      if (!ssid && wifiPw) return bad("Enter the network's name too.", flashWifi);
+      if (ssid && wifiPw && wifiPw.length < 8) return bad("Wi-Fi passwords have at least 8 characters.", flashWifiPw);
+      if (!/^[\x20-\x7e]*$/.test(botPw)) return bad("Use plain letters, numbers and symbols in the Bot password.", flashBotPw);
+
+      flashing = true;
+      window.addEventListener("beforeunload", keepOpen);
+      flashBar.value = 0;
+      flashBar.hidden = false;
+      say(flashResult, "Connecting. Keep the cable plugged in and this page open…", "busy");
+      paint();
+      try {
+        await usb.flash((port) => flashAtom(port, (percent) => {
+          flashBar.value = percent;
+          say(flashResult, `Flashing, ${percent}%. Keep the cable plugged in and this page open…`, "busy");
+        }));
+      } catch (err) {
+        say(flashResult, err.code === "download" ? "The firmware didn't download properly, so nothing was changed. Refresh the page and try again."
+          : "Flashing didn't finish. Unplug the Atom, plug it back in, and try again. If it still fails, use the setup script.", "bad");
+        return;
+      } finally {
+        flashing = false;
+        flashBar.hidden = true;
+        window.removeEventListener("beforeunload", keepOpen);
+        paint();
+      }
+      if (usb.state !== "ready") return say(flashResult, "Flashed, but the Atom isn't answering yet. Unplug it and plug it back in.", "bad");
+
+      // The firmware file is the same for everyone. Settings go over the cable afterwards, straight into the Atom.
+      const problems = [];
+      if (usb.info.ready === false) problems.push("It has no server secrets yet, so run the setup script once.");
+      if (botPw) {
+        if (!usb.info.bot) problems.push("The Bot password wasn't saved, because no Bot is chosen yet. Use Find nearby.");
+        else {
+          try { await usb.send({ c: "bot", mac: usb.info.bot, password: botPw }); flashBotPw.value = ""; }
+          catch (err) { problems.push(`The Bot password wasn't saved. ${failed(err)}`); }
+        }
+      }
+      if (ssid) {
+        say(flashResult, `Flashed. Joining ${ssid}…`, "busy");
+        try {
+          const before = state.infoAt, old = usb.info?.ssid;
+          await usb.send({ c: "wifi", ssid, password: wifiPw });
+          if (await watchSwitch(ssid, before, old)) { flashWifi.value = ""; flashWifiPw.value = ""; }
+          else problems.push(wifiResult.textContent);
+        } catch (err) { problems.push(`The Wi-Fi wasn't changed. ${failed(err)}`); }
+      }
+      say(flashResult, problems.length ? `Flashed. ${problems.join(" ")}` : `Done. The Atom is running firmware ${usb.info?.v ?? ""}. You can unplug it and move it to the wall.`,
+        problems.length ? "bad" : "good");
+    };
+    const flashCard = h("section", { class: "card" }, h("form", {
+      class: "col gap10", novalidate: true, onsubmit: (e) => { e.preventDefault(); if (!flashing && usb.canFlash) flash(); },
+    }, h("h2", {}, "Flash to Atom"),
+    h("p", { class: "lead" }, "Installs the latest firmware over USB. The Atom keeps its settings, so fill in only what should change."),
+    field("Wi-Fi name (2.4 GHz)", flashWifi), field("Wi-Fi password", flashWifiPw), field("Bot password", flashBotPw),
+    flashButton, flashBar, flashResult));
+
+    const paintFlash = () => {
+      flashCard.hidden = usb.state === "unsupported";
+      const ready = usb.canFlash && !flashing && !switching;
+      flashButton.disabled = !ready;
+      flashButton.textContent = flashing ? "Flashing…" : ready || switching ? "Flash to Atom" : "Plug in the Atom first";
+    };
 
     // ---- SwitchBot ----
 
@@ -403,6 +486,7 @@ export function controlView({ start = false } = {}) {
       const live = route() !== null;
       paintOverview(info);
       paintUsb();
+      paintFlash();
       setFacts(wifiFacts, info ? [
         [info.wifi && live ? "Connected to" : "Saved network", info.ssid || "None"],
         info.wifi && live && ["Signal", signal(info.rssi), ` ${info.rssi} dBm`],
@@ -432,7 +516,7 @@ export function controlView({ start = false } = {}) {
     // Old details may be minutes old. Ask once, and let older firmware ignore it.
     paint();
     swap(body, h("div", { class: "col panel rise" }, heading("Control"),
-      h("div", { class: "cards" }, overview, usbCard, wifiCard, botCard, guestCard, deviceCard)));
+      h("div", { class: "cards" }, overview, usbCard, wifiCard, botCard, guestCard, deviceCard, flashCard)));
     usb.start();
     clearInterval(timer);
     timer = setInterval(() => { if (!document.hidden && !switching) refresh(); }, POLL);

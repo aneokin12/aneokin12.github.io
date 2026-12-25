@@ -127,6 +127,22 @@ sudo usermod -aG "$(stat -c %G /dev/ttyUSB0 /dev/ttyACM0 2>/dev/null | head -1)"
 USB changes don't ask the server for permission, because anyone holding the Atom could already press its
 button or reflash it. Keep it somewhere only you can reach.
 
+### Flash to Atom
+
+With the Atom plugged into a computer, in Chrome or Edge, **Flash to Atom** installs the latest firmware in
+about a minute. Fill in the Wi-Fi or Bot password only if it should change. They go over the cable after
+flashing, straight into the Atom, and are never part of the firmware file.
+
+The file is public and holds no secrets, so it can't set up a brand-new Atom: the server's address and two
+keys (`DEVICE_SECRET`, `CMD_HMAC_KEY`) come from `secrets.h`, the first time you flash from the terminal.
+After that they stay in the Atom.
+
+After changing the firmware, rebuild the file and commit it:
+
+```bash
+cd firmware && python3 publish.py
+```
+
 ### Turning it on for an Atom that's already set up
 
 1. Deploy the backend, from `api/`: `npx wrangler deploy`. Your secrets, passes and passkeys stay.
